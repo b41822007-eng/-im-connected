@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>I'M CONNECTED - 3D Machine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { background:#050510; color:#fff; font-family:Arial; text-align:center; margin:0; }
+  h1 { color:#00ff88; font-size:26px; margin:8px; }
+  .tag { color:#aaa; font-size:13px; }
+  #container3d { width:100%; height:380px; background:#0a0a20; border:2px solid #00ff88; border-radius:15px; margin:10px 0; }
+  #video { width:140px; height:110px; border:2px solid #00ff88; border-radius:12px; transform:scaleX(-1); position:fixed; bottom:10px; right:10px; z-index:10; background:#000; }
+  #status { font-size:26px; background:#111133; padding:12px; margin:8px; border-radius:15px; border:2px solid #00ff88; }
+  #angleBox { font-size:18px; color:#ffff00; }
+  .box { background:#1a1a2e; padding:10px; margin:8px; border-radius:12px; text-align:left; font-size:14px; }
+  button { background:#00ff88; color:#000; border:none; padding:14px 28px; font-size:18px; border-radius:30px; font-weight:bold; }
+</style>
+</head>
+<body>
+
+<h1>✋ I'M CONNECTED - 3D</h1>
+<div class="tag">Twist Your Hand, Turn The Machine - Mwanza</div>
+<button onclick="startAll()">🔌 CONNECT & START MACHINE</button>
+
+<div id="container3d"></div>
+
+<div id="status">👋 Show Palm To Connect</div>
+<div id="angleBox">Machine Angle: 0° | Hand Twist: 0°</div>
+
+<div class="box">
+  <b>CONTROLS - I'M CONNECTED 3D:</b><br>
+  ✋ Open Palm = Machine ON<br>
+  ✊ Fist = Machine OFF / STOP<br>
+  🌀 <b>TWIST Palm Left / Right = Machine Turns Around</b><br>
+  👉 Swipe Right = Spin Faster<br>
+  👈 Swipe Left = Spin Slower<br>
+  🤏 Pinch = Change Machine Color
+</div>
+
+<video id="video" autoplay playsinline muted></video>
+
+<!-- 3D + Hand AI -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+// ---------- 3D MACHINE ----------
+let scene = new THREE.Scene();
+let camera3d = new THREE.PerspectiveCamera(60, window.innerWidth/380, 0.1, 1000);
+camera3d.position.set(0, 3, 7);
+camera3d.lookAt(0,1,0);
+let renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, 380);
+document.getElementById('container3d').appendChild(renderer.domElement);
+
+// Lights
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+let light = new THREE.DirectionalLight(0x00ff88, 1.2);
+light.position.set(5,10,5);
+scene.add(light);
+
+// Machine Group - This is what you turn!
+let machine = new THREE.Group();
+scene.add(machine);
+
+// Base
+let base = new THREE.Mesh(new THREE.BoxGeometry(4, 0.4, 3), new THREE.MeshStandardMaterial({color:0x333333}));
+base.position.y = 0.2; machine.add(base);
+
+// Engine Block
+let engine = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 1.5), new THREE.MeshStandardMaterial({color:0x0066ff, metalness:0.7, roughness:0.3}));
+engine.position.y = 1.2; machine.add(engine);
+
+// Big Gear - Spins
+let gearMaterial = new THREE.MeshStandardMaterial({color:0xffaa00, metalness:0.8, roughness:0.2});
+let gear = new THREE.Group();
+let gearBody = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.3, 20), gearMaterial);
+gearBody.rotation.x = Math.PI/2;
+gear.add(gearBody);
+// Gear teeth
+for(let i=0;i<8;i++){
+  let tooth = new THREE.Mesh(new THREE.BoxGeometry(0.25,0.25,0.3), gearMaterial);
+  let a = i/8 * Math.PI*2;
+  tooth.position.set(Math.cos(a)*0.9, Math.sin(a)*0.9, 0);
+  tooth.rotation.z = a;
+  gear.add(tooth);
+}
+gear.position.set(0, 2.6, 0);
+machine.add(gear);
+
+// Robotic Arm
+let armMat = new THREE.MeshStandardMaterial({color:0x00ff88, metalness:0.6});
+let arm1 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.8, 0.3), armMat);
+arm1.position.set(1.2, 1.8, 0); arm1.rotation.z = -0.4;
+machine.add(arm1);
+let arm2 = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.4, 0.25), new THREE.MeshStandardMaterial({color:0xff0066, metalness:0.6}));
+arm2.position.set(1.8, 2.6, 0); arm2.rotation.z = 0.6;
+machine.add(arm2);
+
+// Pipes
+let pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.15,1.5), new THREE.MeshStandardMaterial({color:0x888888, metalness:0.9}));
+pipe.position.set(-1.2, 1.5, 0); machine.add(pipe);
+
+// Wheels
+let wheelMat = new THREE.MeshStandardMaterial({color:0x111111});
+[-1.4, 1.4].forEach(x=>{
+  let w = new THREE.Mesh(new THREE.CylinderGeometry(0.4,0.4,0.3,16), wheelMat);
+  w.rotation.z = Math.PI/2; w.position.set(x, 0.4, 1.6); machine.add(w);
+});
+
+let machineAngle = 0;
+let targetAngle = 0;
+let speed = 0.02;
+let isOn = false;
+let machineColorIndex = 0;
+let colors = [0x0066ff, 0xff0066, 0x00ff88, 0xffaa00, 0x9900ff];
+
+function animate(){
+  requestAnimationFrame(animate);
+  // Smooth turn to target
+  machineAngle += (targetAngle - machineAngle) * 0.08;
+  machine.rotation.y = machineAngle;
+  if(isOn){
+    gear.rotation.z += speed + 0.02;
+    arm1.rotation.z = -0.4 + Math.sin(Date.now()/500)*0.2;
+    arm2.rotation.z = 0.6 + Math.cos(Date.now()/500)*0.2;
+  }
+  renderer.render(scene, camera3d);
+}
+animate();
+
+// ---------- HAND CONTROL ----------
+let video = document.getElementById('video');
+let statusDiv = document.getElementById('status');
+let angleBox = document.getElementById('angleBox');
+let lastHandAngle = null;
+let lastX = 0;
+
+async function startAll(){
+  const hands = new Hands({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+  hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.5});
+  hands.onResults(onResults);
+  const cam = new Camera(video, {onFrame:async()=>{await hands.send({image:video});}, width:640, height:480});
+  cam.start();
+  statusDiv.innerText = "✅ CONNECTED - Show Palm & Twist!";
+}
+
+function getHandTwistAngle(lm){
+  // Twist = angle of line from wrist (0) to middle finger base (9)
+  // Plus angle of index to pinky for better twist detection
+  let dx = lm[9].x - lm[0].x;
+  let dy = lm[9].y - lm[0].y;
+  // Also use 5 to 17 line (index base to pinky base) - this rotates when you twist palm
+  let dx2 = lm[17].x - lm[5].x;
+  let dy2 = lm[17].y - lm[5].y;
+  let angle = Math.atan2(dy2, dx2) * 180 / Math.PI;
+  return angle;
+}
+
+function onResults(results){
+  if(!results.multiHandLandmarks || results.multiHandLandmarks.length===0){
+    statusDiv.innerText = "👋 No Hand - Machine Paused";
+    return;
+  }
+  let lm = results.multiHandLandmarks[0];
+
+  // Count fingers
+  let fingers = 0;
+  let tips=[8,12,16,20], pips=[6,10,14,18];
+  for(let i=0;i<4;i++){ if(lm[tips[i]].y < lm[pips[i]].y) fingers++; }
+  if(Math.abs(lm[4].x - lm[9].x) > 0.08) fingers++;
+
+  // TWIST DETECTION - THE MAIN ONE
+  let twistAngle = getHandTwistAngle(lm);
+
+  if(lastHandAngle !== null && fingers >= 4){
+    let diff = twistAngle - lastHandAngle;
+    // Handle wrap around -180 to 180
+    if(diff > 180) diff -= 360;
+    if(diff < -180) diff += 360;
+
+    // If you twist more than 2 degrees, turn machine
+    if(Math.abs(diff) > 1 && Math.abs(diff) < 30){
+      targetAngle += diff * 0.03; // Twist your hand = Machine turns
+      statusDiv.innerText = "🌀 TWISTING - Machine Turning!";
+      if(diff > 0) angleBox.innerText = `Machine Angle: ${Math.round(targetAngle*57)}° | Hand Twist: ${Math.round(twistAngle)}° - Turning RIGHT →`;
+      else angleBox.innerText = `Machine Angle: ${Math.round(targetAngle*57)}° | Hand Twist: ${Math.round(twistAngle)}° - Turning LEFT ←`;
+    }
+  }
+  lastHandAngle = twistAngle;
+
+  // Other gestures
+  if(fingers >= 5){
+    isOn = true;
+    if(statusDiv.innerText.includes("No Hand")) statusDiv.innerText = "✋ PALM = MACHINE ON";
+  } else if(fingers === 0){
+    isOn = false;
+    statusDiv.innerText = "✊ FIST = MACHINE STOPPED";
+    speed = 0;
+  }
+
+  // Pinch = Change Color
+  let pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+  if(pinchDist < 0.05){
+    machineColorIndex = (machineColorIndex+1) % colors.length;
+    engine.material.color.setHex(colors[machineColorIndex]);
+    statusDiv.innerText = "🤏 PINCH = COLOR CHANGED!";
+  }
+
+  // Swipe for speed
+  let handX = lm[9].x;
+  if(lastX !== 0){
+    let dx = handX - lastX;
+    if(dx > 0.08){ speed = Math.min(speed+0.01, 0.1); statusDiv.innerText = "👉 FASTER! Speed Up"; }
+    if(dx < -0.08){ speed = Math.max(speed-0.01, 0.01); statusDiv.innerText = "👈 SLOWER! Speed Down"; }
+  }
+  lastX = handX;
+}
+</script>
+
+</body>
+</html>
